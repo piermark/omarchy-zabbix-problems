@@ -7,10 +7,32 @@
   "severity.high": "High",
   "severity.average": "Average",
   "severity.warning": "Warning",
-  "ignored.show": { "one": "Show %1 ignored problem", "other": "Show %1 ignored problems" },
+  "ignored.show": {
+    "one": "Show %1 ignored problem",
+    "other": "Show %1 ignored problems"
+  },
   "ignored.back": "Back to active problems",
-  "notify.many": { "one": "%1 new Zabbix problem", "other": "%1 new Zabbix problems" },
+  "notify.many": {
+    "one": "%1 new Zabbix problem",
+    "other": "%1 new Zabbix problems"
+  },
   "age.days": "%1d %2h",
   "age.hours": "%1h %2m",
-  "age.minutes": "%1m"
+  "age.minutes": "%1m",
+  "status.noResponse": "Zabbix: no response",
+  "status.invalid": "Zabbix: invalid helper response",
+  "status.stopped": "Zabbix: the refresh was stopped because it took too long",
+  "status.apiError": "Zabbix API error",
+  "status.notConfigured": "Zabbix is not configured",
+  "status.noVersion": "Could not read the Zabbix version",
+  "status.apiFailed": "Zabbix API request failed",
+  "status.noList": "Could not load the problem list",
+  "status.tokenNewline": "ZABBIX_API_TOKEN must not contain newlines",
+  "status.https": "ZABBIX_URL must use https: over http the token crosses the network in the clear (set ZABBIX_ALLOW_HTTP=1 to allow it)",
+  "status.scheme": "ZABBIX_URL must start with https:// (or http:// for localhost or with ZABBIX_ALLOW_HTTP=1)",
+  "status.notOwned": "Refusing %1: it is not owned by you",
+  "status.writable": "Refusing %1: others can write it; run chmod 600 on it",
+  "status.notSet": "Set ZABBIX_URL and ZABBIX_API_TOKEN in %1",
+  "status.missingCommand": "Missing required command: %1",
+  "status.other": "%1"
 }

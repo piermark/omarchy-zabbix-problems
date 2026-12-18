@@ -7,10 +7,32 @@
   "severity.high": "Alta",
   "severity.average": "Media",
   "severity.warning": "Avviso",
-  "ignored.show": { "one": "Mostra %1 problema ignorato", "other": "Mostra %1 problemi ignorati" },
+  "ignored.show": {
+    "one": "Mostra %1 problema ignorato",
+    "other": "Mostra %1 problemi ignorati"
+  },
   "ignored.back": "Torna ai problemi attivi",
-  "notify.many": { "one": "%1 nuovo problema Zabbix", "other": "%1 nuovi problemi Zabbix" },
+  "notify.many": {
+    "one": "%1 nuovo problema Zabbix",
+    "other": "%1 nuovi problemi Zabbix"
+  },
   "age.days": "%1g %2h",
   "age.hours": "%1h %2m",
-  "age.minutes": "%1m"
+  "age.minutes": "%1m",
+  "status.noResponse": "Zabbix: nessuna risposta",
+  "status.invalid": "Zabbix: risposta non valida del programma di supporto",
+  "status.stopped": "Zabbix: aggiornamento interrotto perché impiegava troppo tempo",
+  "status.apiError": "Errore dell'API di Zabbix",
+  "status.notConfigured": "Zabbix non è configurato",
+  "status.noVersion": "Non riesco a leggere la versione di Zabbix",
+  "status.apiFailed": "Richiesta all'API di Zabbix non riuscita",
+  "status.noList": "Non riesco a caricare l'elenco dei problemi",
+  "status.tokenNewline": "ZABBIX_API_TOKEN non deve contenere ritorni a capo",
+  "status.https": "ZABBIX_URL deve usare https: con http il token viaggia in chiaro (imposta ZABBIX_ALLOW_HTTP=1 per consentirlo)",
+  "status.scheme": "ZABBIX_URL deve iniziare con https:// (oppure http:// per localhost o con ZABBIX_ALLOW_HTTP=1)",
+  "status.notOwned": "Non leggo %1: non è tuo",
+  "status.writable": "Non leggo %1: altri possono scriverci; esegui chmod 600",
+  "status.notSet": "Imposta ZABBIX_URL e ZABBIX_API_TOKEN in %1",
+  "status.missingCommand": "Manca un comando necessario: %1",
+  "status.other": "%1"
 }

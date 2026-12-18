@@ -12,7 +12,34 @@ BarWidget {
   // Never zeros when the server could not be read: that would look like all clear.
   readonly property string label: !healthy ? "\uf071 Zabbix"
     : lastUpdated === "" ? "…" : [disaster, high, average, warning].join("/")
-  property string status: "Not refreshed yet"
+  property bool stopped: false
+  property string statusKey: "notRefreshed"  // translation key of the status line
+  property string statusArg: ""               // the helper's own message, for keys that show it
+  readonly property string status: statusArg ? strings.t(statusKey).arg(statusArg) : strings.t(statusKey)
+
+  // The helper reports in English; show its message in the interface language.
+  function helperStatus(message, fallbackKey) {
+    var known = {
+      "Zabbix Problems": "title",
+      "Zabbix API error": "status.apiError",
+      "Zabbix is not configured": "status.notConfigured",
+      "Could not read the Zabbix version": "status.noVersion",
+      "Zabbix API request failed": "status.apiFailed",
+      "Could not load the problem list": "status.noList",
+      "ZABBIX_API_TOKEN must not contain newlines": "status.tokenNewline",
+      "ZABBIX_URL must use https: over http the token crosses the network in the clear (set ZABBIX_ALLOW_HTTP=1 to allow it)": "status.https",
+      "ZABBIX_URL must start with https:// (or http:// for localhost or with ZABBIX_ALLOW_HTTP=1)": "status.scheme"
+    }
+    statusArg = ""
+    if (known[message]) { statusKey = known[message]; return }
+    var m
+    if ((m = /^Refusing (.*): it is not owned by you$/.exec(message))) { statusKey = "status.notOwned"; statusArg = m[1]; return }
+    if ((m = /^Refusing (.*): others can write it; run chmod 600 on it$/.exec(message))) { statusKey = "status.writable"; statusArg = m[1]; return }
+    if ((m = /^Set ZABBIX_URL and ZABBIX_API_TOKEN in (.*)$/.exec(message))) { statusKey = "status.notSet"; statusArg = m[1]; return }
+    if ((m = /^Missing required command: (.*)$/.exec(message))) { statusKey = "status.missingCommand"; statusArg = m[1]; return }
+    if (message) { statusKey = "status.other"; statusArg = message; return }
+    statusKey = fallbackKey
+  }
   property bool configured: false
   property bool healthy: true
   // What the server counts, before the ignored problems are taken out.
@@ -177,8 +204,16 @@ BarWidget {
     onLoadFailed: if (!root.ignoredReady) root.loadIgnored("{}")
   }
 
+  // Watchdog: a helper that never exits is stopped, so later refreshes are not stuck behind it.
+  Timer {
+    id: countWatchdog
+    interval: 600000
+    onTriggered: if (countProc.running) { root.stopped = true; countProc.running = false }
+  }
+
   Process {
     id: countProc
+    onRunningChanged: if (running) countWatchdog.restart(); else countWatchdog.stop()
     command: ["bash", root.scriptPath, "--track-new"]
     stdout: StdioCollector {
       waitForEnd: true
@@ -186,7 +221,9 @@ BarWidget {
         var raw = String(text || "").trim()
         if (!raw) {
           root.healthy = false
-          root.status = "Zabbix: no response"
+          root.statusKey = root.stopped ? "status.stopped" : "status.noResponse"
+          root.statusArg = ""
+          root.stopped = false
           return
         }
 
@@ -195,9 +232,9 @@ BarWidget {
           root.nowSeconds = Date.now() / 1000
           root.configured = parsed.configured === true
           root.healthy = parsed.ok === true
-          root.status = root.configured
-            ? (parsed.message || (root.healthy ? "Zabbix Problems" : "Zabbix API error"))
-            : (parsed.message || "Zabbix is not configured")
+          root.helperStatus(parsed.message || "", root.configured
+            ? (root.healthy ? "title" : "status.apiError")
+            : "status.notConfigured")
           // A failed refresh keeps the last good list and its time.
           if (!root.healthy) return
           root.serverCounts = parsed.counts || {}
@@ -213,7 +250,8 @@ BarWidget {
           root.lastUpdated = Qt.formatTime(new Date(), "HH:mm:ss")
         } catch (e) {
           root.healthy = false
-          root.status = "Zabbix: invalid helper response"
+          root.statusKey = "status.invalid"
+          root.statusArg = ""
         }
       }
     }
