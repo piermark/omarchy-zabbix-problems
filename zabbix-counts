@@ -121,18 +121,29 @@ fi
 
 ALLOW_HTTP=0
 [[ "${ZABBIX_ALLOW_HTTP:-}" =~ ^([1Tt][Rr]?[Uu]?[Ee]?|[Yy][Ee]?[Ss]?)$ ]] && ALLOW_HTTP=1
-if [[ "$ZABBIX_URL" == http://* ]] && (( ! ALLOW_HTTP )); then
-  host="${ZABBIX_URL#http://}"
-  host="${host%%/*}"
-  host="${host##*@}"
+# The scheme is read explicitly, in any letter case: a URL without https:// or
+# http:// is refused, because curl would otherwise try plain http for it.
+CURL_PROTO="=https"
+if [[ "$ZABBIX_URL" =~ ^([Hh][Tt][Tt][Pp][Ss]?)://([^/?#]*) ]]; then
+  scheme="${BASH_REMATCH[1],,}"
+  host="${BASH_REMATCH[2]##*@}"
   if [[ "$host" == \[* ]]; then host="${host%%]*}]"; else host="${host%%:*}"; fi
-  case "$host" in
-    localhost | 127.0.0.1 | "[::1]") ;;
-    *)
-      emit false true "0/0/0/0" "ZABBIX_URL must use https: over http the token crosses the network in the clear (set ZABBIX_ALLOW_HTTP=1 to allow it)"
-      exit 0
-      ;;
-  esac
+  host="${host,,}"
+  if [[ "$scheme" == http ]]; then
+    case "$host" in
+      localhost | 127.0.0.1 | "[::1]") CURL_PROTO="=http,https" ;;
+      *)
+        if (( ! ALLOW_HTTP )); then
+          emit false true "0/0/0/0" "ZABBIX_URL must use https: over http the token crosses the network in the clear (set ZABBIX_ALLOW_HTTP=1 to allow it)"
+          exit 0
+        fi
+        ;;
+    esac
+    (( ALLOW_HTTP )) && CURL_PROTO="=http,https"
+  fi
+else
+  emit false true "0/0/0/0" "ZABBIX_URL must start with https:// (or http:// for localhost or with ZABBIX_ALLOW_HTTP=1)"
+  exit 0
 fi
 
 if [[ "$ZABBIX_URL" != */api_jsonrpc.php ]]; then
@@ -171,7 +182,8 @@ MAX_RESPONSE_BYTES=16777216
 post() {
   local tmp size rc=0
   tmp="$(mktemp)" || return 1
-  curl -fsS --max-time "${ZABBIX_TIMEOUT_SECONDS:-8}" --max-filesize "$MAX_RESPONSE_BYTES" \
+  curl -fsS --proto "$CURL_PROTO" --proto-redir "$CURL_PROTO" \
+    --max-time "${ZABBIX_TIMEOUT_SECONDS:-8}" --max-filesize "$MAX_RESPONSE_BYTES" \
     --request POST \
     --url "$ZABBIX_URL" \
     --header "Content-Type: application/json-rpc" \

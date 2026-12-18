@@ -65,6 +65,8 @@ Sono accettati `http://localhost`, `http://127.0.0.1` e `http://[::1]`. Per un
 server che offre solo http in chiaro, imposta `ZABBIX_ALLOW_HTTP=1` nello stesso
 file. **Attenzione:** chiunque si trovi sul percorso di rete può allora leggere
 il tuo token. Usalo solo su una rete di cui ti fidi.
+Deve iniziare con `https://` (o `http://`): un indirizzo senza schema viene
+rifiutato.
 
 Il file viene letto come impostazioni, non eseguito come script della shell. Si
 usano solo `ZABBIX_URL`, `ZABBIX_API_TOKEN` (o `ZABBIX_TOKEN`),
