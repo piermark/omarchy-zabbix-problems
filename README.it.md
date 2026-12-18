@@ -72,6 +72,9 @@ usano solo `ZABBIX_URL`, `ZABBIX_API_TOKEN` (o `ZABBIX_TOKEN`),
 Deve essere tuo e non deve essere scrivibile da altri, altrimenti il widget lo
 rifiuta: si risolve con `chmod 600`.
 
+Una risposta del server più grande di 16 MiB viene rifiutata prima di essere
+letta o interpretata.
+
 Dopo un aggiornamento esegui `omarchy restart shell` per caricare il codice nuovo.
 
 ## Impostazioni

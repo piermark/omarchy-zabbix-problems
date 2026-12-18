@@ -71,6 +71,9 @@ The file is read as settings, not run as a shell script. Only `ZABBIX_URL`,
 must not be writable by others, otherwise the widget refuses it: `chmod 600` fixes
 that.
 
+A reply from the server larger than 16 MiB is refused before it is read or
+parsed.
+
 After an update, run `omarchy restart shell` to load the new code.
 
 ## Settings
