@@ -69,12 +69,42 @@ emit() {
     "$disaster" "$high" "$average" "$warning"
 }
 
+# The config is read as data, never run: KEY=VALUE lines, only for the keys
+# below. Anything else in the file is ignored.
+read_config() {
+  local line key value
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?(ZABBIX_[A-Z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$ ]] || continue
+    key="${BASH_REMATCH[2]}"
+    value="${BASH_REMATCH[3]}"
+    case "$key" in
+      ZABBIX_URL | ZABBIX_API_TOKEN | ZABBIX_TOKEN | ZABBIX_TIMEOUT_SECONDS | ZABBIX_ALLOW_HTTP) ;;
+      *) continue ;;
+    esac
+    if [[ "$value" =~ ^\"([^\"]*)\" ]]; then
+      value="${BASH_REMATCH[1]}"
+    elif [[ "$value" =~ ^\'([^\']*)\' ]]; then
+      value="${BASH_REMATCH[1]}"
+    else
+      value="${value%%[[:space:]]#*}"
+      value="${value%"${value##*[![:space:]]}"}"
+    fi
+    printf -v "$key" '%s' "$value"
+  done <"$1"
+}
+
 CONFIG_FILE="$(expand_path "$CONFIG_FILE")"
 if [[ -f "$CONFIG_FILE" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "$CONFIG_FILE"
-  set +a
+  if [[ ! -O "$CONFIG_FILE" ]]; then
+    emit false false "0/0/0/0" "Refusing $CONFIG_FILE: it is not owned by you"
+    exit 0
+  fi
+  if [[ -n "$(find -L "$CONFIG_FILE" -prune \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ]]; then
+    emit false false "0/0/0/0" "Refusing $CONFIG_FILE: others can write it; run chmod 600 on it"
+    exit 0
+  fi
+  read_config "$CONFIG_FILE"
 fi
 
 ZABBIX_URL="${ZABBIX_URL:-}"
@@ -87,6 +117,22 @@ if [[ -z "$ZABBIX_URL" || -z "$ZABBIX_API_TOKEN" ]]; then
   fi
   emit false false "0/0/0/0" "Set ZABBIX_URL and ZABBIX_API_TOKEN in $CONFIG_FILE"
   exit 0
+fi
+
+ALLOW_HTTP=0
+[[ "${ZABBIX_ALLOW_HTTP:-}" =~ ^([1Tt][Rr]?[Uu]?[Ee]?|[Yy][Ee]?[Ss]?)$ ]] && ALLOW_HTTP=1
+if [[ "$ZABBIX_URL" == http://* ]] && (( ! ALLOW_HTTP )); then
+  host="${ZABBIX_URL#http://}"
+  host="${host%%/*}"
+  host="${host##*@}"
+  if [[ "$host" == \[* ]]; then host="${host%%]*}]"; else host="${host%%:*}"; fi
+  case "$host" in
+    localhost | 127.0.0.1 | "[::1]") ;;
+    *)
+      emit false true "0/0/0/0" "ZABBIX_URL must use https: over http the token crosses the network in the clear (set ZABBIX_ALLOW_HTTP=1 to allow it)"
+      exit 0
+      ;;
+  esac
 fi
 
 if [[ "$ZABBIX_URL" != */api_jsonrpc.php ]]; then
@@ -117,12 +163,27 @@ if [[ "$ZABBIX_API_TOKEN" == *$'\n'* || "$ZABBIX_API_TOKEN" == *$'\r'* ]]; then
   exit 0
 fi
 
+MAX_RESPONSE_BYTES=16777216
+
+# The reply is kept in a temporary file and refused when it is larger than
+# MAX_RESPONSE_BYTES, before it reaches the shell or jq. --max-filesize alone
+# does not stop a reply whose length the server does not announce.
 post() {
-  curl -fsS --max-time "${ZABBIX_TIMEOUT_SECONDS:-8}" \
+  local tmp size rc=0
+  tmp="$(mktemp)" || return 1
+  curl -fsS --max-time "${ZABBIX_TIMEOUT_SECONDS:-8}" --max-filesize "$MAX_RESPONSE_BYTES" \
     --request POST \
     --url "$ZABBIX_URL" \
     --header "Content-Type: application/json-rpc" \
-    "$@"
+    "$@" >"$tmp" || rc=$?
+  size="$(stat -c %s "$tmp" 2>/dev/null || echo 0)"
+  if (( rc == 0 && size <= MAX_RESPONSE_BYTES )); then
+    cat "$tmp"
+  else
+    rc=1
+  fi
+  rm -f "$tmp"
+  return "$rc"
 }
 
 # Zabbix 6.4 and later take the token in an Authorization header; older ones

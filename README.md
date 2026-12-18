@@ -49,6 +49,8 @@ ZABBIX_URL="https://zabbix.example.com/zabbix"
 ZABBIX_API_TOKEN="paste-token-here"
 # Optional
 ZABBIX_TIMEOUT_SECONDS=8
+# Optional: allow plain http to a server that has no https (see below)
+# ZABBIX_ALLOW_HTTP=1
 ```
 
 It holds your token, so make it readable only by you:
@@ -57,8 +59,17 @@ It holds your token, so make it readable only by you:
 chmod 600 ~/.config/omarchy/zabbix-bar.env
 ```
 
-Use `https` if your server has it: over `http` the token crosses the network in
-the clear. The file is read as a shell script, so put nothing else in it.
+`ZABBIX_URL` must use `https`, because over `http` the token crosses the network
+in the clear. `http://localhost`, `http://127.0.0.1` and `http://[::1]` are
+accepted. For a server that only offers plain http, set `ZABBIX_ALLOW_HTTP=1` in
+the same file. **Warning:** anyone on the network path can then read your token.
+Use it only on a network you trust.
+
+The file is read as settings, not run as a shell script. Only `ZABBIX_URL`,
+`ZABBIX_API_TOKEN` (or `ZABBIX_TOKEN`), `ZABBIX_TIMEOUT_SECONDS` and
+`ZABBIX_ALLOW_HTTP` are used; other lines are ignored. It must belong to you and
+must not be writable by others, otherwise the widget refuses it: `chmod 600` fixes
+that.
 
 After an update, run `omarchy restart shell` to load the new code.
 
