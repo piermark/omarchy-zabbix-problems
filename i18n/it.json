@@ -1,0 +1,16 @@
+{
+  "title": "Problemi Zabbix",
+  "updated": "Aggiornato alle %1",
+  "notRefreshed": "Non ancora aggiornato",
+  "empty": "Nessun problema attivo",
+  "severity.disaster": "Disastro",
+  "severity.high": "Alta",
+  "severity.average": "Media",
+  "severity.warning": "Avviso",
+  "ignored.show": { "one": "Mostra %1 problema ignorato", "other": "Mostra %1 problemi ignorati" },
+  "ignored.back": "Torna ai problemi attivi",
+  "notify.many": { "one": "%1 nuovo problema Zabbix", "other": "%1 nuovi problemi Zabbix" },
+  "age.days": "%1g %2h",
+  "age.hours": "%1h %2m",
+  "age.minutes": "%1m"
+}

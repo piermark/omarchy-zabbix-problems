@@ -1,0 +1,16 @@
+{
+  "title": "Zabbix Problems",
+  "updated": "Updated %1",
+  "notRefreshed": "Not refreshed yet",
+  "empty": "No active problems",
+  "severity.disaster": "Disaster",
+  "severity.high": "High",
+  "severity.average": "Average",
+  "severity.warning": "Warning",
+  "ignored.show": { "one": "Show %1 ignored problem", "other": "Show %1 ignored problems" },
+  "ignored.back": "Back to active problems",
+  "notify.many": { "one": "%1 new Zabbix problem", "other": "%1 new Zabbix problems" },
+  "age.days": "%1d %2h",
+  "age.hours": "%1h %2m",
+  "age.minutes": "%1m"
+}

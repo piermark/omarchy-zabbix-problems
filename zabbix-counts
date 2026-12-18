@@ -1,0 +1,364 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONFIG_FILE="${ZABBIX_BAR_CONFIG:-$HOME/.config/omarchy/zabbix-bar.env}"
+OPEN_URL=0
+OPEN_TRIGGER=""
+DEBUG=0
+TRACK_NEW=0
+
+while (( $# > 0 )); do
+  case "$1" in
+    --config)
+      CONFIG_FILE="${2:-}"
+      shift 2
+      ;;
+    --open-url)
+      OPEN_URL=1
+      shift
+      ;;
+    --open-trigger)
+      [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "--open-trigger needs a numeric id" >&2; exit 2; }
+      OPEN_URL=1
+      OPEN_TRIGGER="$2"
+      shift 2
+      ;;
+    --debug)
+      DEBUG=1
+      shift
+      ;;
+    --track-new)
+      TRACK_NEW=1
+      shift
+      ;;
+    -h|--help)
+      cat <<'USAGE'
+Usage: zabbix-counts [--config FILE] [--open-url] [--open-trigger ID] [--debug] [--track-new]
+
+Reads ZABBIX_URL and ZABBIX_API_TOKEN from FILE or the environment, then prints
+JSON containing Zabbix Problems counts as disaster/high/average/warning.
+With --debug, prints the trigger rows behind the counts instead.
+With --track-new, adds the high and disaster problems not reported by an earlier --track-new run.
+USAGE
+      exit 0
+      ;;
+    *)
+      echo "unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+expand_path() {
+  case "$1" in
+    "~") printf '%s\n' "$HOME" ;;
+    "~/"*) printf '%s/%s\n' "$HOME" "${1#~/}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+json_escape() {
+  printf '%s' "${1:-}" | jq -Rs .
+}
+
+emit() {
+  local ok="$1" configured="$2" text="$3" message="$4"
+  local disaster="${5:-0}" high="${6:-0}" average="${7:-0}" warning="${8:-0}"
+  printf '{"ok":%s,"configured":%s,"text":%s,"message":%s,"counts":{"disaster":%s,"high":%s,"average":%s,"warning":%s}}\n' \
+    "$ok" "$configured" "$(json_escape "$text")" "$(json_escape "$message")" \
+    "$disaster" "$high" "$average" "$warning"
+}
+
+CONFIG_FILE="$(expand_path "$CONFIG_FILE")"
+if [[ -f "$CONFIG_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$CONFIG_FILE"
+  set +a
+fi
+
+ZABBIX_URL="${ZABBIX_URL:-}"
+ZABBIX_API_TOKEN="${ZABBIX_API_TOKEN:-${ZABBIX_TOKEN:-}}"
+
+if [[ -z "$ZABBIX_URL" || -z "$ZABBIX_API_TOKEN" ]]; then
+  if (( OPEN_URL )) && [[ -n "$ZABBIX_URL" ]]; then
+    setsid xdg-open "$ZABBIX_URL" >/dev/null 2>&1 || true
+    exit 0
+  fi
+  emit false false "0/0/0/0" "Set ZABBIX_URL and ZABBIX_API_TOKEN in $CONFIG_FILE"
+  exit 0
+fi
+
+if [[ "$ZABBIX_URL" != */api_jsonrpc.php ]]; then
+  ZABBIX_URL="${ZABBIX_URL%/}/api_jsonrpc.php"
+fi
+
+if (( OPEN_URL )); then
+  target="${ZABBIX_URL%/api_jsonrpc.php}"
+  if [[ -n "$OPEN_TRIGGER" ]]; then
+    target+="/zabbix.php?action=problem.view&filter_set=1&triggerids%5B%5D=$OPEN_TRIGGER"
+  fi
+  setsid xdg-open "$target" >/dev/null 2>&1 || true
+  exit 0
+fi
+
+need_command() {
+  command -v "$1" >/dev/null 2>&1 || {
+    emit false true "0/0/0/0" "Missing required command: $1"
+    exit 0
+  }
+}
+
+need_command curl
+need_command jq
+
+if [[ "$ZABBIX_API_TOKEN" == *$'\n'* || "$ZABBIX_API_TOKEN" == *$'\r'* ]]; then
+  emit false true "0/0/0/0" "ZABBIX_API_TOKEN must not contain newlines"
+  exit 0
+fi
+
+post() {
+  curl -fsS --max-time "${ZABBIX_TIMEOUT_SECONDS:-8}" \
+    --request POST \
+    --url "$ZABBIX_URL" \
+    --header "Content-Type: application/json-rpc" \
+    "$@"
+}
+
+# Zabbix 6.4 and later take the token in an Authorization header; older ones
+# only know the JSON "auth" field, which 7.2 removed. Ask the server which it
+# is; apiinfo.version needs no token.
+version="$(post --data '{"jsonrpc":"2.0","method":"apiinfo.version","params":{},"id":1}' |
+  jq -r '.result // empty')" || version=""
+if [[ ! "$version" =~ ^([0-9]+)\.([0-9]+) ]]; then
+  emit false true "0/0/0/0" "Could not read the Zabbix version"
+  exit 0
+fi
+USE_HEADER=0
+if (( BASH_REMATCH[1] > 6 || (BASH_REMATCH[1] == 6 && BASH_REMATCH[2] >= 4) )); then
+  USE_HEADER=1
+fi
+
+curl_token="${ZABBIX_API_TOKEN//\\/\\\\}"
+curl_token="${curl_token//\"/\\\"}"
+
+# Either way the token reaches curl through stdin, never as an argument, so
+# other local users cannot read it from the process list.
+api_call() {
+  local payload="$1"
+  if (( USE_HEADER )); then
+    printf 'header = "Authorization: Bearer %s"\n' "$curl_token" |
+      post --config - --data "$payload"
+  else
+    ZABBIX_API_TOKEN="$ZABBIX_API_TOKEN" jq -c '. + {auth: env.ZABBIX_API_TOKEN}' <<<"$payload" |
+      post --data @-
+  fi
+}
+
+count_severity() {
+  local severity="$1"
+  local payload response
+  # Use trigger.get instead of problem.get so the widget follows the current
+  # Zabbix Problems view: active monitored triggers that are firing now.
+  # problem.get can include old unresolved event rows that the UI hides.
+  payload="$(jq -cn \
+    --arg severity "$severity" \
+    '{
+      jsonrpc: "2.0",
+      method: "trigger.get",
+      params: {
+        output: ["triggerid"],
+        countOutput: true,
+        monitored: true,
+        active: true,
+        skipDependent: true,
+        filter: {
+          value: "1",
+          status: "0",
+          priority: [$severity]
+        }
+      },
+      id: $severity
+    }')"
+
+  response="$(api_call "$payload")" || return 1
+
+  jq -er '
+    if has("error") then empty
+    else (.result | tonumber)
+    end
+  ' <<<"$response"
+}
+
+# The problems behind the counts, worst and newest first, as a JSON array.
+# Text is cut to a sane length because it comes from the monitored hosts.
+list_problems() {
+  local payload response
+  payload="$(jq -cn '{
+    jsonrpc: "2.0",
+    method: "trigger.get",
+    params: {
+      output: ["triggerid", "description", "priority", "lastchange"],
+      expandDescription: true,
+      monitored: true,
+      active: true,
+      skipDependent: true,
+      filter: { value: "1", status: "0", priority: ["5", "4", "3", "2"] },
+      selectHosts: ["name"],
+      sortfield: ["priority", "lastchange"],
+      sortorder: ["DESC", "DESC"],
+      limit: 200
+    },
+    id: 1
+  }')"
+
+  response="$(api_call "$payload")" || return 1
+
+  jq -ce '[.result[] | {
+    id: .triggerid,
+    severity: (.priority | tonumber),
+    since: (.lastchange | tonumber),
+    host: ((.hosts[0].name // "")[0:120]),
+    name: (.description[0:300])
+  }]' <<<"$response"
+}
+
+debug_problems() {
+  local payload response now
+
+  payload="$(jq -cn \
+    '{
+      jsonrpc: "2.0",
+      method: "trigger.get",
+      params: {
+        output: [
+          "triggerid",
+          "description",
+          "priority",
+          "value",
+          "status",
+          "state",
+          "lastchange"
+        ],
+        monitored: true,
+        active: true,
+        skipDependent: true,
+        filter: {
+          value: "1",
+          status: "0",
+          priority: ["5", "4", "3", "2"]
+        },
+        selectHosts: ["hostid", "host", "name", "status"],
+        sortfield: "priority",
+        sortorder: "DESC"
+      },
+      id: 1
+    }')"
+
+  response="$(api_call "$payload")" || {
+    echo "Zabbix API request failed" >&2
+    return 1
+  }
+
+  if jq -e 'has("error")' >/dev/null <<<"$response"; then
+    jq '.error' <<<"$response" >&2
+    return 1
+  fi
+
+  now="$(date +%s)"
+
+  jq -r --argjson now "$now" '
+    def sev:
+      { "5": "disaster", "4": "high", "3": "average", "2": "warning" }[.] // .;
+    def age($clock):
+      (($now - ($clock | tonumber)) / 3600 | floor | tostring) + "h";
+
+    if (.result | length) == 0 then
+      "No Zabbix Problems."
+    else
+      (
+        ["sev", "triggerid", "age", "host_status", "trigger_status", "host", "trigger"] | @tsv
+      ),
+      (
+        .result[] | . as $t
+          | (($t.hosts // [])[0] // {}) as $h
+          | [
+              ($t.priority | sev),
+              $t.triggerid,
+              age($t.lastchange),
+              (if ($h.status // "0") == "0" then "enabled" else "disabled" end),
+              (if ($t.status // "0") == "0" then "enabled" else "disabled" end),
+              ($h.name // $h.host // ""),
+              $t.description
+            ] | @tsv
+      )
+    end
+  ' <<<"$response"
+}
+
+if (( DEBUG )); then
+  debug_problems
+  exit $?
+fi
+
+if ! disaster="$(count_severity 5)"; then
+  emit false true "0/0/0/0" "Zabbix API request failed"
+  exit 0
+fi
+if ! high="$(count_severity 4)"; then
+  emit false true "$disaster/0/0/0" "Zabbix API request failed" "$disaster" 0 0 0
+  exit 0
+fi
+if ! average="$(count_severity 3)"; then
+  emit false true "$disaster/$high/0/0" "Zabbix API request failed" "$disaster" "$high" 0 0
+  exit 0
+fi
+if ! warning="$(count_severity 2)"; then
+  emit false true "$disaster/$high/$average/0" "Zabbix API request failed" "$disaster" "$high" "$average" 0
+  exit 0
+fi
+
+# There is one widget per screen, each running this helper. The lock is held
+# from before the request until exit, so a new problem is reported only once.
+STATE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/zabbix-known.json"
+if (( TRACK_NEW )); then
+  if ! { mkdir -p "${STATE_FILE%/*}" && exec 9>"$STATE_FILE.lock" && flock -w 10 9; } 2>/dev/null; then
+    TRACK_NEW=0
+  fi
+fi
+
+# Prints the high and disaster problems that are not in the state file, then
+# updates it with every problem, whatever its severity. A
+# trigger that recovers and fires again has a new time, so it is new again.
+# Without a state file yet, everything already firing counts as known.
+track_new() {
+  local known new tmp
+  known="$(jq -ce 'objects' "$STATE_FILE" 2>/dev/null)" || known=null
+  new="$(jq -c --argjson known "$known" \
+    'if $known == null then [] else map(select(.severity >= 4 and $known[.id] != .since)) end' <<<"$1")" || return 1
+  tmp="$(mktemp "$STATE_FILE.XXXXXX")" || return 1
+  # A full list is cut short, so what is missing from it may still be firing.
+  if jq -c --argjson known "$known" \
+    '(if length >= 200 then $known // {} else {} end) + (map({(.id): .since}) | add // {})' \
+    <<<"$1" >"$tmp" && mv -f "$tmp" "$STATE_FILE"; then
+    printf '%s\n' "$new"
+  else
+    rm -f "$tmp"
+    return 1
+  fi
+}
+
+if ! problems="$(list_problems)"; then
+  emit false true "$disaster/$high/$average/$warning" "Could not load the problem list" "$disaster" "$high" "$average" "$warning"
+  exit 0
+fi
+
+new_problems="[]"
+if (( TRACK_NEW )); then
+  new_problems="$(track_new "$problems")" || new_problems="[]"
+fi
+
+{
+  emit true true "$disaster/$high/$average/$warning" "Zabbix Problems" "$disaster" "$high" "$average" "$warning"
+  printf '%s\n' "$problems" "$new_problems"
+} | jq -sc '.[0] + {problems: .[1], new: .[2]}'

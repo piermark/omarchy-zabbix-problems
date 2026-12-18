@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "community.zabbix-problems",
+  "name": "Zabbix Problems",
+  "version": "1.2.0",
+  "author": "Marco Porro",
+  "license": "MIT",
+  "description": "Zabbix problem counts in the bar, with the list of active problems in a popup. Based on geoweir/zabbix-bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Zabbix Problems",
+    "description": "Shows Zabbix Problems counts as disaster/high/average/warning.",
+    "category": "Monitoring",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "refreshSeconds": 60
+    },
+    "schema": [
+      {
+        "key": "refreshSeconds",
+        "type": "number",
+        "label": "Refresh seconds"
+      }
+    ]
+  }
+}
